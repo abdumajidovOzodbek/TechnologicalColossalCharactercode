@@ -417,7 +417,7 @@ export default function Home() {
                   <div className="rounded-md bg-muted px-3 py-2">
                     <p className="text-xs text-muted-foreground font-medium mb-1">FFmpeg command:</p>
                     <code className="text-xs font-mono text-foreground break-all leading-relaxed">
-                      ffmpeg -re -i &lt;m3u8&gt; -c:v libx264 -preset veryfast -maxrate {videoBitrate} -c:a aac -b:a {audioBitrate} -f flv &lt;rtmp&gt;
+                      ffmpeg -re -i &lt;m3u8&gt;{resolution !== "source" ? ` -vf scale=${resolution.replace("x", ":")}` : ""} -c:v libx264 -preset veryfast -maxrate {videoBitrate} -c:a aac -b:a {audioBitrate} -f flv &lt;rtmp&gt;
                     </code>
                   </div>
                 </CardContent>

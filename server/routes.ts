@@ -80,7 +80,10 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     ];
 
     if (resolution && resolution !== "source") {
-      args.splice(args.indexOf("-c:v"), 0, "-vf", `scale=${resolution}:-2`);
+      // FFmpeg scale filter uses "width:height" with colons, not "WxH"
+      // e.g. "1920x1080" → "scale=1920:1080"
+      const scaleStr = resolution.replace("x", ":");
+      args.splice(args.indexOf("-c:v"), 0, "-vf", `scale=${scaleStr}`);
     }
 
     console.log("[ffmpeg] Starting:", "ffmpeg", args.join(" "));
