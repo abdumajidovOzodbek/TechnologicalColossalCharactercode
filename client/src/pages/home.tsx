@@ -9,10 +9,8 @@ import { Separator } from "@/components/ui/separator";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import {
-  Radio,
   Play,
   Square,
-  Wifi,
   AlertCircle,
   CheckCircle2,
   Loader2,
@@ -27,6 +25,7 @@ import {
   Copy,
   Youtube,
   Zap,
+  Wifi,
 } from "lucide-react";
 
 type StreamStatus = "idle" | "connecting" | "live" | "error" | "stopped";
@@ -40,14 +39,6 @@ interface LogLine {
 
 const YOUTUBE_RTMP = "rtmp://a.rtmp.youtube.com/live2";
 const YOUTUBE_RTMPS = "rtmps://a.rtmps.youtube.com/live2";
-
-const STATUS_CONFIG: Record<StreamStatus, { label: string; color: string; icon: React.ReactNode }> = {
-  idle: { label: "Idle", color: "bg-muted text-muted-foreground border-border", icon: <Wifi className="w-3 h-3" /> },
-  connecting: { label: "Connecting…", color: "bg-yellow-500/10 text-yellow-500 border-yellow-500/30", icon: <Loader2 className="w-3 h-3 animate-spin" /> },
-  live: { label: "Live", color: "bg-green-500/10 text-green-500 border-green-500/30", icon: <span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse inline-block" /> },
-  error: { label: "Error", color: "bg-destructive/10 text-destructive border-destructive/30", icon: <AlertCircle className="w-3 h-3" /> },
-  stopped: { label: "Stopped", color: "bg-muted text-muted-foreground border-border", icon: <CheckCircle2 className="w-3 h-3" /> },
-};
 
 let logCounter = 0;
 
@@ -76,7 +67,6 @@ export default function Home() {
     ]);
   }, []);
 
-  // WebSocket connection
   useEffect(() => {
     const proto = window.location.protocol === "https:" ? "wss" : "ws";
     const ws = new WebSocket(`${proto}://${window.location.host}/ws`);
@@ -87,9 +77,8 @@ export default function Home() {
         const data = JSON.parse(event.data);
         if (data.type === "status") {
           setStatus(data.status);
-          if (data.status === "live") setIsStarting(false);
-          if (data.status === "stopped" || data.status === "error") {
-            setIsStarting(false);
+          if (data.status !== "connecting") setIsStarting(false);
+          if (data.status === "stopped" || data.status === "error" || data.status === "idle") {
             setIsStopping(false);
           }
         }
@@ -99,11 +88,6 @@ export default function Home() {
       } catch {}
     };
 
-    ws.onclose = () => {
-      addLog("warn", "WebSocket disconnected.");
-    };
-
-    // Fetch initial status
     fetch("/api/stream/status")
       .then((r) => r.json())
       .then((d) => setStatus(d.status))
@@ -112,7 +96,6 @@ export default function Home() {
     return () => ws.close();
   }, [addLog]);
 
-  // Auto-scroll logs
   useEffect(() => {
     logsEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [logs]);
@@ -137,7 +120,7 @@ export default function Home() {
         audioBitrate,
         resolution,
       });
-      addLog("info", "Stream start request sent.");
+      addLog("info", "Stream start request sent…");
     } catch (err: any) {
       addLog("error", `Failed to start: ${err.message}`);
       setIsStarting(false);
@@ -149,7 +132,7 @@ export default function Home() {
     setIsStopping(true);
     try {
       await apiRequest("POST", "/api/stream/stop", {});
-      addLog("warn", "Stop signal sent.");
+      addLog("warn", "Stop signal sent to FFmpeg.");
     } catch (err: any) {
       addLog("error", `Failed to stop: ${err.message}`);
       setIsStopping(false);
@@ -158,99 +141,156 @@ export default function Home() {
   };
 
   const isRunning = status === "live" || status === "connecting";
-  const statusCfg = STATUS_CONFIG[status];
+
+  const statusColors: Record<StreamStatus, string> = {
+    idle:       "bg-muted text-muted-foreground border-border",
+    connecting: "bg-yellow-500/10 text-yellow-500 border-yellow-500/30",
+    live:       "bg-green-500/10 text-green-500 border-green-500/30",
+    error:      "bg-destructive/10 text-destructive border-destructive/30",
+    stopped:    "bg-muted text-muted-foreground border-border",
+  };
+
+  const statusIcons: Record<StreamStatus, React.ReactNode> = {
+    idle:       <Wifi className="w-3.5 h-3.5" />,
+    connecting: <Loader2 className="w-3.5 h-3.5 animate-spin" />,
+    live:       <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse inline-block" />,
+    error:      <AlertCircle className="w-3.5 h-3.5" />,
+    stopped:    <CheckCircle2 className="w-3.5 h-3.5" />,
+  };
+
+  const statusLabel: Record<StreamStatus, string> = {
+    idle: "Idle", connecting: "Connecting…", live: "Live", error: "Error", stopped: "Stopped",
+  };
 
   return (
     <div className="min-h-screen bg-background text-foreground">
-      {/* Header */}
-      <header className="sticky top-0 z-50 border-b border-border bg-background/80 backdrop-blur-md">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+
+      {/* ── Sticky header + control bar ─────────────────────────── */}
+      <header className="sticky top-0 z-50 border-b border-border bg-background/95 backdrop-blur-md">
+        {/* Title row */}
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-12 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-md bg-red-600 flex items-center justify-center">
+            <div className="w-7 h-7 rounded-md bg-red-600 flex items-center justify-center">
               <Youtube className="w-4 h-4 text-white" />
             </div>
-            <div>
-              <span className="font-semibold text-sm leading-none block">M3U8 → YouTube Live</span>
-              <span className="text-xs text-muted-foreground leading-none">FFmpeg RTMP Pusher</span>
-            </div>
+            <span className="font-semibold text-sm">M3U8 → YouTube Live</span>
           </div>
-
           <Badge
             data-testid="badge-status"
-            className={`text-xs gap-1.5 border ${statusCfg.color}`}
+            className={`text-xs gap-1.5 border ${statusColors[status]}`}
           >
-            {statusCfg.icon}
-            {statusCfg.label}
+            {statusIcons[status]}
+            {statusLabel[status]}
           </Badge>
+        </div>
+
+        {/* Control bar — always visible */}
+        <div className="border-t border-border bg-card/50">
+          <div className="max-w-5xl mx-auto px-4 sm:px-6 h-14 flex items-center gap-3">
+            <Button
+              data-testid="button-start-stream"
+              onClick={handleStart}
+              disabled={isRunning || isStarting || !m3u8Url.trim() || !streamKey.trim()}
+              size="sm"
+              className="gap-2 min-w-[120px]"
+            >
+              {isStarting
+                ? <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Starting…</>
+                : <><Play className="w-3.5 h-3.5" /> Start Stream</>
+              }
+            </Button>
+
+            <Button
+              data-testid="button-stop-stream"
+              onClick={handleStop}
+              disabled={!isRunning || isStopping}
+              size="sm"
+              variant="destructive"
+              className="gap-2 min-w-[120px]"
+            >
+              {isStopping
+                ? <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Stopping…</>
+                : <><Square className="w-3.5 h-3.5" /> Stop Stream</>
+              }
+            </Button>
+
+            {isRunning && (
+              <span className="text-xs text-muted-foreground flex items-center gap-1.5 ml-1">
+                <span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse inline-block" />
+                Stream is active
+              </span>
+            )}
+
+            <div className="ml-auto text-xs text-muted-foreground hidden sm:block">
+              {m3u8Url ? (
+                <span className="font-mono truncate max-w-[200px] inline-block align-middle">{m3u8Url.replace(/https?:\/\//, "")}</span>
+              ) : (
+                "No source configured"
+              )}
+            </div>
+          </div>
         </div>
       </header>
 
-      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-6 space-y-5">
+      {/* ── Main content ─────────────────────────────────────────── */}
+      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-5 space-y-5">
 
-        {/* How it works banner */}
-        <div className="rounded-xl border border-border bg-muted/40 px-5 py-4 flex flex-col sm:flex-row items-start sm:items-center gap-4">
-          <div className="flex items-center gap-2 text-sm font-medium shrink-0">
-            <Zap className="w-4 h-4 text-primary" />
-            How it works
-          </div>
-          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            <span className="px-2 py-1 rounded bg-background border border-border font-mono">M3U8 URL</span>
-            <ChevronDown className="w-3 h-3 rotate-[-90deg]" />
-            <span className="px-2 py-1 rounded bg-background border border-border">FFmpeg</span>
-            <ChevronDown className="w-3 h-3 rotate-[-90deg]" />
-            <span className="px-2 py-1 rounded bg-background border border-border font-mono">RTMP / RTMPS</span>
-            <ChevronDown className="w-3 h-3 rotate-[-90deg]" />
-            <span className="px-2 py-1 rounded bg-red-600/10 border border-red-600/20 text-red-500 flex items-center gap-1">
-              <Youtube className="w-3 h-3" /> YouTube Live
-            </span>
-          </div>
+        {/* Flow indicator */}
+        <div className="rounded-lg border border-border bg-muted/30 px-4 py-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <Zap className="w-3.5 h-3.5 text-primary shrink-0" />
+          <span className="font-medium text-foreground">How it works:</span>
+          <span className="px-2 py-0.5 rounded bg-background border border-border font-mono">M3U8 URL</span>
+          <span>→</span>
+          <span className="px-2 py-0.5 rounded bg-background border border-border">FFmpeg</span>
+          <span>→</span>
+          <span className="px-2 py-0.5 rounded bg-red-600/10 border border-red-600/20 text-red-500">YouTube RTMP</span>
+          <span>→</span>
+          <span className="px-2 py-0.5 rounded bg-green-600/10 border border-green-600/20 text-green-500">YouTube Live</span>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-5 gap-5">
-          {/* Left: Config */}
+
+          {/* ── Left column: config ──────────────────────────── */}
           <div className="lg:col-span-2 space-y-4">
 
-            {/* Source */}
+            {/* Input source */}
             <Card className="border-card-border">
               <CardHeader className="pb-3">
                 <CardTitle className="text-sm flex items-center gap-2">
-                  <Radio className="w-4 h-4 text-primary" />
+                  <Link2 className="w-4 h-4 text-primary" />
                   Input Source
                 </CardTitle>
-                <CardDescription className="text-xs">The HLS/M3U8 stream URL to read from</CardDescription>
+                <CardDescription className="text-xs">HLS/M3U8 stream URL to read from</CardDescription>
               </CardHeader>
-              <CardContent className="space-y-3">
+              <CardContent>
                 <div className="space-y-1.5">
-                  <Label htmlFor="m3u8" className="text-xs">M3U8 / HLS URL</Label>
-                  <div className="relative">
-                    <Link2 className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
-                    <Input
-                      id="m3u8"
-                      data-testid="input-m3u8-url"
-                      type="url"
-                      placeholder="https://example.com/live/playlist.m3u8"
-                      value={m3u8Url}
-                      onChange={(e) => setM3u8Url(e.target.value)}
-                      className="pl-9 font-mono text-xs"
-                      disabled={isRunning}
-                    />
-                  </div>
+                  <Label htmlFor="m3u8" className="text-xs">M3U8 URL</Label>
+                  <Input
+                    id="m3u8"
+                    data-testid="input-m3u8-url"
+                    type="url"
+                    placeholder="https://example.com/live/stream.m3u8"
+                    value={m3u8Url}
+                    onChange={(e) => setM3u8Url(e.target.value)}
+                    className="font-mono text-xs"
+                    disabled={isRunning}
+                  />
                 </div>
               </CardContent>
             </Card>
 
-            {/* YouTube Destination */}
+            {/* YouTube destination */}
             <Card className="border-card-border">
               <CardHeader className="pb-3">
                 <CardTitle className="text-sm flex items-center gap-2">
                   <Youtube className="w-4 h-4 text-red-500" />
                   YouTube Destination
                 </CardTitle>
-                <CardDescription className="text-xs">Your YouTube Live RTMP endpoint and stream key</CardDescription>
+                <CardDescription className="text-xs">RTMP endpoint and stream key from YouTube Studio</CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
                 <div className="space-y-1.5">
-                  <Label className="text-xs">RTMP Server URL</Label>
+                  <Label className="text-xs">RTMP Server</Label>
                   <Select value={rtmpUrl} onValueChange={setRtmpUrl} disabled={isRunning}>
                     <SelectTrigger data-testid="select-rtmp-url" className="text-xs font-mono">
                       <SelectValue />
@@ -269,7 +309,7 @@ export default function Home() {
                 <div className="space-y-1.5">
                   <Label htmlFor="streamkey" className="text-xs">Stream Key</Label>
                   <div className="relative">
-                    <Key className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
+                    <Key className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground pointer-events-none" />
                     <Input
                       id="streamkey"
                       data-testid="input-stream-key"
@@ -277,10 +317,11 @@ export default function Home() {
                       placeholder="xxxx-xxxx-xxxx-xxxx-xxxx"
                       value={streamKey}
                       onChange={(e) => setStreamKey(e.target.value)}
-                      className="pl-9 pr-9 font-mono text-xs tracking-wider"
+                      className="pl-9 pr-9 font-mono text-xs"
                       disabled={isRunning}
                     />
                     <button
+                      type="button"
                       onClick={() => setKeyVisible(!keyVisible)}
                       className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
                       tabIndex={-1}
@@ -289,27 +330,25 @@ export default function Home() {
                       <Tv2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
-                  <p className="text-xs text-muted-foreground">
-                    Find your key in YouTube Studio → Go Live → Stream
-                  </p>
+                  <p className="text-xs text-muted-foreground">YouTube Studio → Go Live → Stream tab</p>
                 </div>
 
-                {/* Destination preview */}
                 {streamKey && (
-                  <div className="rounded-md bg-muted px-3 py-2">
-                    <p className="text-xs text-muted-foreground mb-0.5">Full destination:</p>
+                  <div className="rounded-md bg-muted px-3 py-2 space-y-0.5">
+                    <p className="text-xs text-muted-foreground">Destination:</p>
                     <p className="text-xs font-mono text-foreground break-all">
-                      {rtmpUrl}/{keyVisible ? streamKey : streamKey.slice(0, 4) + "••••••••••••"}
+                      {rtmpUrl}/{keyVisible ? streamKey : "••••••••••••"}
                     </p>
                   </div>
                 )}
               </CardContent>
             </Card>
 
-            {/* Advanced */}
+            {/* Advanced / FFmpeg settings */}
             <Card className="border-card-border">
               <button
-                className="w-full"
+                type="button"
+                className="w-full text-left"
                 onClick={() => setShowAdvanced(!showAdvanced)}
                 data-testid="button-toggle-advanced"
               >
@@ -375,52 +414,20 @@ export default function Home() {
 
                   <Separator />
 
-                  <div className="rounded-md bg-muted px-3 py-2 space-y-1">
-                    <p className="text-xs text-muted-foreground font-medium">FFmpeg command preview:</p>
+                  <div className="rounded-md bg-muted px-3 py-2">
+                    <p className="text-xs text-muted-foreground font-medium mb-1">FFmpeg command:</p>
                     <code className="text-xs font-mono text-foreground break-all leading-relaxed">
-                      ffmpeg -re -i &lt;m3u8&gt; -c:v libx264 -preset veryfast -maxrate {videoBitrate} -bufsize {parseInt(videoBitrate) * 2}k -pix_fmt yuv420p -g 60 -c:a aac -b:a {audioBitrate} -ar 44100 -f flv &lt;rtmp&gt;
+                      ffmpeg -re -i &lt;m3u8&gt; -c:v libx264 -preset veryfast -maxrate {videoBitrate} -c:a aac -b:a {audioBitrate} -f flv &lt;rtmp&gt;
                     </code>
                   </div>
                 </CardContent>
               )}
             </Card>
-
-            {/* Actions */}
-            <div className="flex flex-wrap gap-2">
-              {!isRunning ? (
-                <Button
-                  data-testid="button-start-stream"
-                  onClick={handleStart}
-                  disabled={isStarting || !m3u8Url || !streamKey}
-                  className="flex-1 gap-2"
-                >
-                  {isStarting ? (
-                    <><Loader2 className="w-4 h-4 animate-spin" /> Starting…</>
-                  ) : (
-                    <><Play className="w-4 h-4" /> Start Stream</>
-                  )}
-                </Button>
-              ) : (
-                <Button
-                  data-testid="button-stop-stream"
-                  variant="destructive"
-                  onClick={handleStop}
-                  disabled={isStopping}
-                  className="flex-1 gap-2"
-                >
-                  {isStopping ? (
-                    <><Loader2 className="w-4 h-4 animate-spin" /> Stopping…</>
-                  ) : (
-                    <><Square className="w-4 h-4" /> Stop Stream</>
-                  )}
-                </Button>
-              )}
-            </div>
           </div>
 
-          {/* Right: Logs */}
+          {/* ── Right column: logs ───────────────────────────── */}
           <div className="lg:col-span-3">
-            <Card className="border-card-border h-full flex flex-col" style={{ minHeight: "520px" }}>
+            <Card className="border-card-border flex flex-col" style={{ minHeight: "500px" }}>
               <CardHeader className="pb-2 flex-none">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <CardTitle className="text-sm flex items-center gap-2">
@@ -438,7 +445,7 @@ export default function Home() {
                       className="h-7 w-7"
                       onClick={() => {
                         navigator.clipboard.writeText(logs.map((l) => `[${l.time}] ${l.message}`).join("\n"));
-                        toast({ title: "Logs copied to clipboard" });
+                        toast({ title: "Logs copied" });
                       }}
                     >
                       <Copy className="w-3.5 h-3.5" />
@@ -459,43 +466,46 @@ export default function Home() {
               <CardContent className="flex-1 flex flex-col p-0 overflow-hidden">
                 <div
                   data-testid="log-output"
-                  className="flex-1 overflow-y-auto bg-[hsl(222_28%_5%)] dark:bg-[hsl(222_28%_5%)] rounded-b-lg p-4 font-mono text-xs leading-relaxed space-y-0.5"
-                  style={{ minHeight: "400px" }}
+                  className="flex-1 overflow-y-auto rounded-b-lg p-4 font-mono text-xs leading-relaxed"
+                  style={{
+                    background: "hsl(222 28% 5%)",
+                    minHeight: "420px",
+                  }}
                 >
                   {logs.length === 0 ? (
-                    <div className="h-full flex flex-col items-center justify-center gap-3 text-muted-foreground py-12">
-                      <Terminal className="w-8 h-8 opacity-30" />
+                    <div className="h-full flex flex-col items-center justify-center gap-3 text-muted-foreground py-16">
+                      <Terminal className="w-8 h-8 opacity-25" />
                       <div className="text-center">
                         <p className="text-sm">FFmpeg output will appear here</p>
-                        <p className="text-xs opacity-60 mt-1">Start a stream to see live logs</p>
+                        <p className="text-xs opacity-50 mt-1">Press Start Stream to begin</p>
                       </div>
                     </div>
                   ) : (
-                    logs.map((log) => (
-                      <div
-                        key={log.id}
-                        data-testid={`log-line-${log.level}`}
-                        className={`flex gap-2 ${
-                          log.level === "error"
-                            ? "text-red-400"
-                            : log.level === "warn"
-                            ? "text-yellow-400"
+                    <>
+                      {logs.map((log) => (
+                        <div
+                          key={log.id}
+                          data-testid={`log-line-${log.level}`}
+                          className={`flex gap-2 py-0.5 ${
+                            log.level === "error" ? "text-red-400"
+                            : log.level === "warn" ? "text-yellow-400"
                             : "text-slate-300"
-                        }`}
-                      >
-                        <span className="text-slate-600 shrink-0 tabular-nums">{log.time}</span>
-                        <span className="break-all">{log.message}</span>
-                      </div>
-                    ))
+                          }`}
+                        >
+                          <span className="text-slate-600 shrink-0 tabular-nums select-none">{log.time}</span>
+                          <span className="break-all">{log.message}</span>
+                        </div>
+                      ))}
+                      <div ref={logsEndRef} />
+                    </>
                   )}
-                  <div ref={logsEndRef} />
                 </div>
               </CardContent>
             </Card>
           </div>
         </div>
 
-        {/* Help section */}
+        {/* Quick guide */}
         <Card className="border-card-border">
           <CardHeader className="pb-2">
             <CardTitle className="text-sm text-muted-foreground">Quick Setup Guide</CardTitle>
@@ -506,20 +516,17 @@ export default function Home() {
                 {
                   step: "1",
                   title: "Get your stream key",
-                  desc: "Go to YouTube Studio → Go Live → Stream tab. Copy the stream key shown there.",
-                  tip: "Keep it secret — anyone with this key can stream to your channel.",
+                  desc: "YouTube Studio → Go Live → Stream tab. Copy the stream key.",
                 },
                 {
                   step: "2",
-                  title: "Provide an M3U8 source",
-                  desc: "This can be any HLS stream: a local encoder, IPTV source, or an existing live stream URL ending in .m3u8.",
-                  tip: "Use yt-dlp -g <url> to extract the M3U8 URL from another stream.",
+                  title: "Provide M3U8 source",
+                  desc: "Any HLS stream URL. Use yt-dlp -g <url> to extract from an existing stream.",
                 },
                 {
                   step: "3",
-                  title: "Click Start Stream",
-                  desc: "FFmpeg will pull the M3U8, re-encode if needed, and push via RTMP to YouTube Live.",
-                  tip: "Monitor the logs panel to see encoding progress (fps, bitrate, time).",
+                  title: "Start & Stop",
+                  desc: "Use the Start / Stop buttons at the top of the page — always visible no matter where you scroll.",
                 },
               ].map((item) => (
                 <div key={item.step} className="flex gap-3">
@@ -529,7 +536,6 @@ export default function Home() {
                   <div>
                     <p className="text-sm font-medium">{item.title}</p>
                     <p className="text-xs text-muted-foreground mt-1">{item.desc}</p>
-                    <p className="text-xs text-muted-foreground/60 mt-1 italic">{item.tip}</p>
                   </div>
                 </div>
               ))}
